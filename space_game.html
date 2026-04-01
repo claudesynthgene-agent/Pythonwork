@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Overpowered Space Shooter (Sideways)</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050510;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+            z-index: 10;
+            text-shadow: 0 0 5px rgba(0, 0, 0, 1);
+        }
+        #score-board {
+            font-size: 32px;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: #fff;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+        }
+        #weapons {
+            font-size: 18px;
+            color: #555;
+            background: rgba(0,0,0,0.6);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #333;
+            box-shadow: 0 0 15px rgba(0,255,255,0.2);
+        }
+        .w-item {
+            margin: 8px 0;
+            transition: all 0.3s;
+        }
+        .active-weapon {
+            color: #0f0;
+            font-weight: bold;
+            text-shadow: 0 0 10px #0f0;
+            transform: scale(1.05);
+            transform-origin: left;
+        }
+        #controls-info {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255,255,255,0.5);
+            pointer-events: none;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="score-board">SCORE: <span id="score">0</span></div>
+        <div id="weapons">
+            <div style="color:#aaa; margin-bottom:10px; border-bottom:1px solid #aaa; padding-bottom:5px;">ARSENAL (Shoot Powerups!)</div>
+            <div id="w-0" class="w-item active-weapon">LVL 1: Base Laser</div>
+            <div id="w-1" class="w-item">LVL 2: Spread Shot</div>
+            <div id="w-2" class="w-item">LVL 3: Missile Swarm</div>
+            <div id="w-3" class="w-item">LVL 4: Plasma Bombs</div>
+            <div id="w-4" class="w-item">LVL 5: OMNI-COMBO</div>
+            <div id="w-5" class="w-item" style="display:none">LVL MAX: GOD MODE</div>
+        </div>
+    </div>
+    <div id="controls-info">MOVE: W/S or Up/Down Arrow | FIRE: Spacebar (Hold) or Click</div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        
+        let width, height;
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        let score = 0;
+        let frameCount = 0;
+        let wave = 1;
+        
+        const keys = { ArrowUp: false, ArrowDown: false, w: false, s: false, Space: false };
+        window.addEventListener('keydown', e => {
+            if (e.code === 'ArrowUp' || e.key === 'w' || e.key === 'W') keys.ArrowUp = true;
+            if (e.code === 'ArrowDown' || e.key === 's' || e.key === 'S') keys.ArrowDown = true;
+            if (e.code === 'Space') keys.Space = true;
+        });
+        window.addEventListener('keyup', e => {
+            if (e.code === 'ArrowUp' || e.key === 'w' || e.key === 'W') keys.ArrowUp = false;
+            if (e.code === 'ArrowDown' || e.key === 's' || e.key === 'S') keys.ArrowDown = false;
+            if (e.code === 'Space') keys.Space = false;
+        });
+        
+        window.addEventListener('mousedown', () => keys.Space = true);
+        window.addEventListener('mouseup', () => keys.Space = false);
+        window.addEventListener('touchstart', () => keys.Space = true);
+        window.addEventListener('touchend', () => keys.Space = false);
+
+        const player = {
+            x: 80,
+            y: height / 2,
+            width: 40,
+            height: 50,
+            speed: 12,
+            fireCooldown: 0,
+            weaponLevel: 0,
+            maxWeaponLevel: 5
+        };
+
+        const projectiles = [];
+        const enemies = [];
+        const particles = [];
+        const powerups = [];
+        const floatingTexts = [];
+
+        const WEAPONS = [
+            { id: 'w-0', cooldown: 10, name: 'Base Laser' },
+            { id: 'w-1', cooldown: 8, name: 'Spread Shot' },
+            { id: 'w-2', cooldown: 12, name: 'Missile Swarm' },
+            { id: 'w-3', cooldown: 15, name: 'Plasma Bombs' },
+            { id: 'w-4', cooldown: 4, name: 'OMNI-COMBO' },
+            { id: 'w-5', cooldown: 3, name: 'GOD MODE' },
+        ];
+
+        function updateUI() {
+            document.getElementById('score').innerText = score;
+            for (let i = 0; i <= 5; i++) {
+                const el = document.getElementById('w-' + i);
+                if (el) {
+                    if (i <= player.weaponLevel) {
+                        el.className = 'w-item active-weapon';
+                        el.style.color = i === player.weaponLevel ? '#0f0' : '#88ff88';
+                        if (i === 5) el.style.display = 'block'; 
+                    } else {
+                        el.className = 'w-item';
+                        el.style.color = '#555';
+                    }
+                }
+            }
+        }
+
+        class Particle {
+            constructor(x, y, vx, vy, color, size, life) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.color = color;
+                this.size = size;
+                this.life = life;
+                this.maxLife = life;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life--;
+                this.vx *= 0.95; 
+                this.vy *= 0.95;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class FloatingText {
+            constructor(x, y, text, color, size=20) {
+                this.x = x;
+                this.y = y;
+                this.text = text;
+                this.color = color;
+                this.life = 80;
+                this.maxLife = 80;
+                this.vy = -1.5;
+                this.size = size;
+            }
+            update() {
+                this.y += this.vy;
+                this.life--;
+            }
+            draw(ctx) {
+                ctx.fillStyle = this.color;
+                ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+                ctx.font = `bold ${this.size}px Courier`;
+                ctx.textAlign = 'center';
+                ctx.fillText(this.text, this.x, this.y);
+                ctx.textAlign = 'left'; 
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        function createExplosion(x, y, color, sizeMultiplier = 1) {
+            const count = Math.min(30 * sizeMultiplier, 100); 
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 8 * sizeMultiplier;
+                const vx = Math.cos(angle) * speed;
+                const vy = Math.sin(angle) * speed;
+                const size = Math.random() * 4 * sizeMultiplier + 1.5;
+                const life = Math.random() * 40 + 20;
+                
+                const colors = ['#ffffff', '#ffff00', '#ff8800', '#ff0000', color];
+                const pColor = colors[Math.floor(Math.random() * colors.length)];
+                particles.push(new Particle(x, y, vx, vy, pColor, size, life));
+            }
+        }
+
+        class Projectile {
+            constructor(x, y, vx, vy, type, damage, color, size) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.type = type; 
+                this.damage = damage;
+                this.color = color;
+                this.size = size;
+                this.life = 300;
+                this.target = null;
+                this.wobble = Math.random() * Math.PI * 2;
+            }
+            update() {
+                if (this.type === 'missile') {
+                    if (!this.target || this.target.dead) {
+                        let closestDist = Infinity;
+                        for (let e of enemies) {
+                            let d = Math.hypot(e.x - this.x, e.y - this.y);
+                            if (d < closestDist) {
+                                closestDist = d;
+                                this.target = e;
+                            }
+                        }
+                    }
+                    if (this.target) {
+                        const targetX = this.target.x;
+                        const targetY = this.target.y + Math.sin(this.wobble) * 20; 
+                        let angle = Math.atan2(targetY - this.y, targetX - this.x);
+                        this.vx += Math.cos(angle) * 1.8;
+                        this.vy += Math.sin(angle) * 1.8;
+                        
+                        let speed = Math.hypot(this.vx, this.vy);
+                        if (speed > 16) {
+                            this.vx = (this.vx / speed) * 16;
+                            this.vy = (this.vy / speed) * 16;
+                        }
+                    }
+                    for(let i=0; i<2; i++) {
+                       if (Math.random() > 0.3) {
+                        particles.push(new Particle(this.x + (Math.random()-0.5)*5, this.y + (Math.random()-0.5)*5, -this.vx*0.2 + (Math.random()-0.5), -this.vy*0.2 + (Math.random()-0.5), '#ff00ff', Math.random()*2+2, 10));
+                       }
+                    }
+                    this.wobble += 0.3;
+                } else if (this.type === 'bomb') {
+                    if (Math.random() > 0.5) {
+                        particles.push(new Particle(this.x, this.y, 0, 0, '#00ffff', this.size/1.5, 10));
+                        particles.push(new Particle(this.x, this.y, (Math.random()-0.5)*4, (Math.random()-0.5)*4, '#ffffff', this.size/3, 8));
+                    }
+                }
+                
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life--;
+            }
+            draw(ctx) {
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.fillStyle = this.color;
+                
+                if (this.type === 'laser') {
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = this.color;
+                    ctx.fillRect(this.x - this.size*3, this.y - this.size/2, this.size*6, this.size);
+                    ctx.shadowBlur = 0;
+                } else {
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = this.color;
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+                ctx.globalCompositeOperation = 'source-over';
+            }
+        }
+
+        class Enemy {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type; 
+                this.dead = false;
+                
+                switch(type) {
+                    case 1:
+                        this.hp = 20;
+                        this.color = '#ff3333';
+                        this.width = 35;
+                        this.height = 35;
+                        this.vx = -(2 + wave * 0.3);
+                        this.vy = Math.sin(y) * 3;
+                        break;
+                    case 2:
+                        this.hp = 120;
+                        this.color = '#aa00aa';
+                        this.width = 50;
+                        this.height = 50;
+                        this.vx = -(1 + wave * 0.15);
+                        this.vy = Math.cos(y) * 2;
+                        break;
+                    case 3:
+                        this.hp = 15;
+                        this.color = '#ffff00';
+                        this.width = 25;
+                        this.height = 25;
+                        this.vx = -(4 + wave * 0.5);
+                        this.vy = (Math.random() - 0.5) * 8;
+                        break;
+                    case 4:
+                        this.hp = 2500 * wave;
+                        this.color = '#ff6666';
+                        this.width = 100;
+                        this.height = 180;
+                        this.vx = -0.5;
+                        this.vy = 4;
+                        break;
+                }
+                this.baseHp = this.hp;
+                this.startY = y;
+            }
+            update() {
+                if (this.type === 4) {
+                    this.y += this.vy;
+                    if (this.y < this.height/2 || this.y > height - this.height/2) this.vy *= -1;
+                    this.x += this.vx;
+                    if (this.x < width - 200) this.vx = 0; 
+                } else {
+                    this.x += this.vx;
+                    if (this.type === 1 || this.type === 2) {
+                        this.y = this.startY + Math.sin(frameCount * 0.05 + this.startY) * 80 * (this.type===1?1:1.5);
+                    } else if (this.type === 3) {
+                        this.y += this.vy;
+                        if (this.y < 10 || this.y > height-10) this.vy *= -1;
+                    }
+                }
+            }
+            draw(ctx) {
+                ctx.fillStyle = this.color;
+                
+                if (this.type === 4) {
+                    ctx.shadowBlur = 20 + Math.sin(frameCount*0.1)*10;
+                    ctx.shadowColor = '#f00';
+                    ctx.fillRect(this.x - this.width/2, this.y - this.height/2, this.width, this.height);
+                    
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, 20 + Math.sin(frameCount*0.2)*5, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = '#111';
+                    ctx.fillRect(this.x - this.width/2, this.y - this.height/2 - 20, this.width, 10);
+                    ctx.fillStyle = '#f00';
+                    ctx.fillRect(this.x - this.width/2 + 2, this.y - this.height/2 - 18, Math.max(0, (this.width - 4) * (this.hp / this.baseHp)), 6);
+                } else {
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = this.color;
+                    ctx.beginPath();
+                    if (this.type === 2) {
+                        ctx.moveTo(this.x - this.width/2, this.y);
+                        ctx.lineTo(this.x, this.y - this.height/2);
+                        ctx.lineTo(this.x + this.width/2, this.y);
+                        ctx.lineTo(this.x, this.y + this.height/2);
+                    } else if (this.type === 3) {
+                        ctx.moveTo(this.x - this.width/2, this.y);
+                        ctx.lineTo(this.x + this.width/2, this.y - this.height/2);
+                        ctx.lineTo(this.x + this.width/2, this.y + this.height/2);
+                    } else {
+                        ctx.moveTo(this.x - this.width/2, this.y - this.height/4);
+                        ctx.lineTo(this.x - this.width/2, this.y + this.height/4);
+                        ctx.lineTo(this.x, this.y + this.height/2);
+                        ctx.lineTo(this.x + this.width/2, this.y + this.height/4);
+                        ctx.lineTo(this.x + this.width/2, this.y - this.height/4);
+                        ctx.lineTo(this.x, this.y - this.height/2);
+                    }
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                    
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(this.x + this.width/2 + 5, this.y, Math.random()*4+2, 0, Math.PI*2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        class Powerup {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 20;
+                this.vx = -2.5; 
+                this.color = '#0ff';
+                this.life = 0;
+            }
+            update() {
+                this.x += this.vx;
+                this.life++;
+                if (Math.random() > 0.4) {
+                    particles.push(new Particle(this.x + (Math.random()-0.5)*20, this.y + (Math.random()-0.5)*20, -1, 0, `hsl(${this.life * 10 % 360}, 100%, 70%)`, Math.random()*3+2, 10));
+                }
+            }
+            draw(ctx) {
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.fillStyle = `hsl(${this.life * 10 % 360}, 100%, 50%)`;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = ctx.fillStyle;
+                
+                ctx.beginPath();
+                for(let i=0; i<5; i++) {
+                    ctx.lineTo(this.x + Math.cos(this.life*0.05 + i * Math.PI*2/5) * (this.size + Math.sin(this.life*0.2)*5), 
+                               this.y + Math.sin(this.life*0.05 + i * Math.PI*2/5) * (this.size + Math.sin(this.life*0.2)*5));
+                    ctx.lineTo(this.x + Math.cos(this.life*0.05 + i * Math.PI*2/5 + Math.PI/5) * (this.size/2), 
+                               this.y + Math.sin(this.life*0.05 + i * Math.PI*2/5 + Math.PI/5) * (this.size/2));
+                }
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+                ctx.globalCompositeOperation = 'source-over';
+                
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 18px Courier';
+                ctx.textAlign = 'center';
+                ctx.fillText("SHOOT ME!", this.x, this.y - this.size - 10);
+                ctx.textAlign = 'left';
+            }
+        }
+
+        function spawnWave() {
+            let numEnemies = wave * 8 + 15;
+            if (wave % 5 === 0) {
+                enemies.push(new Enemy(width + 150, height/2, 4));
+                floatingTexts.push(new FloatingText(width/2, height/2, `WARNING: MOTHERSHIP DETECTED WAVE ${wave}`, '#f00', 40));
+            } else {
+                floatingTexts.push(new FloatingText(width/2, height/2, `WAVE ${wave}`, '#fff', 40));
+                for (let i = 0; i < numEnemies; i++) {
+                    let type = 1;
+                    let rand = Math.random();
+                    if (rand < 0.25) type = 2; 
+                    else if (rand < 0.5) type = 3; 
+                    
+                    enemies.push(new Enemy(
+                        width + Math.random() * 1500 + 100, 
+                        Math.random() * (height - 100) + 50, 
+                        type
+                    ));
+                }
+            }
+        }
+
+        let screenShake = 0;
+
+        function fireProjectiles() {
+            if (player.fireCooldown > 0) return;
+
+            let level = Math.min(player.weaponLevel, WEAPONS.length - 1);
+            let wep = WEAPONS[level];
+            player.fireCooldown = wep.cooldown;
+            
+            if (player.weaponLevel >= 0) {
+                projectiles.push(new Projectile(player.x + 30, player.y, 22, 0, 'laser', 20, '#00ff00', 6));
+                screenShake = Math.max(screenShake, 2);
+            }
+            if (player.weaponLevel >= 1) {
+                projectiles.push(new Projectile(player.x + 15, player.y - 20, 20, -5, 'laser', 18, '#33ff33', 5));
+                projectiles.push(new Projectile(player.x + 15, player.y + 20, 20, 5, 'laser', 18, '#33ff33', 5));
+                if (player.weaponLevel >= 3) {
+                    projectiles.push(new Projectile(player.x + 10, player.y - 40, 18, -9, 'laser', 18, '#66ff66', 5));
+                    projectiles.push(new Projectile(player.x + 10, player.y + 40, 18, 9, 'laser', 18, '#66ff66', 5));
+                }
+                screenShake = Math.max(screenShake, 3);
+            }
+            if (player.weaponLevel >= 2) {
+                if (frameCount % 2 === 0) { 
+                    projectiles.push(new Projectile(player.x - 10, player.y - 30, -2, -12, 'missile', 30, '#ff00ff', 7));
+                    projectiles.push(new Projectile(player.x - 10, player.y + 30, -2, 12, 'missile', 30, '#ff00ff', 7));
+                    screenShake = Math.max(screenShake, 4);
+                }
+            }
+            if (player.weaponLevel >= 3) {
+                if (frameCount % 3 === 0) {
+                    projectiles.push(new Projectile(player.x + 30, player.y, 14, 0, 'bomb', 200, '#00ffff', 15));
+                    screenShake = Math.max(screenShake, 6);
+                }
+            }
+            if (player.weaponLevel >= 4) {
+                for(let i=0; i<4; i++) {
+                    let a = (i/3) * Math.PI/2 - Math.PI/4; 
+                    projectiles.push(new Projectile(player.x, player.y, Math.cos(a)*25, Math.sin(a)*25, 'laser', 25, '#ffffff', 5));
+                }
+                if (frameCount % 2 === 0) {
+                    projectiles.push(new Projectile(player.x - 20, player.y - 50, 5, -15, 'missile', 45, '#ffff00', 8));
+                    projectiles.push(new Projectile(player.x - 20, player.y + 50, 5, 15, 'missile', 45, '#ffff00', 8));
+                }
+                screenShake = Math.max(screenShake, 8);
+            }
+            if (player.weaponLevel >= 5) {
+                if (frameCount % 1 === 0) {
+                    for(let w=-2; w<=2; w++) {
+                        projectiles.push(new Projectile(player.x + 40, player.y + w*20 + (Math.random()-0.5)*10, 40, (Math.random()-0.5)*4, 'laser', 100, '#ffffff', 20));
+                    }
+                    if (frameCount % 8 === 0) {
+                       projectiles.push(new Projectile(player.x, player.y - 60, 15, -6, 'bomb', 600, '#ff5500', 25));
+                       projectiles.push(new Projectile(player.x, player.y + 60, 15, 6, 'bomb', 600, '#ff5500', 25));
+                    }
+                }
+                screenShake = Math.max(screenShake, 12);
+            }
+            
+            player.x -= 3 + (player.weaponLevel * 1);
+        }
+
+        const stars = Array(250).fill().map(() => ({
+            x: Math.random() * 4000, 
+            y: Math.random() * 4000,
+            s: Math.random() * 2 + 1,
+            v: Math.random() * 5 + 1
+        }));
+
+        function update() {
+            frameCount++;
+
+            let targetX = 80;
+            player.x += (targetX - player.x) * 0.1;
+
+            screenShake *= 0.8;
+            if (screenShake < 0.5) screenShake = 0;
+
+            if (keys.ArrowUp) player.y -= player.speed;
+            if (keys.ArrowDown) player.y += player.speed;
+            if (player.y < player.height/2) player.y = player.height/2;
+            if (player.y > height - player.height/2) player.y = height - player.height/2;
+
+            if (keys.Space) fireProjectiles();
+            if (player.fireCooldown > 0) player.fireCooldown--;
+
+            if (enemies.length === 0 && powerups.length === 0) {
+                wave++;
+                spawnWave();
+            }
+
+            for(let s of stars) {
+                s.x -= s.v + (keys.Space ? player.weaponLevel : 0); 
+                if (s.x < 0) {
+                    s.x = width;
+                    s.y = Math.random() * height;
+                }
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.update();
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                let ft = floatingTexts[i];
+                ft.update();
+                if (ft.life <= 0) floatingTexts.splice(i, 1);
+            }
+
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                let p = projectiles[i];
+                p.update();
+                if (p.life <= 0 || p.x < -100 || p.x > width + 100 || p.y < -100 || p.y > height + 100) {
+                    projectiles.splice(i, 1);
+                }
+            }
+
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                let pup = powerups[i];
+                pup.update();
+                
+                if (pup.x < -100) {
+                    powerups.splice(i, 1);
+                    continue;
+                }
+
+                let hitByPlayer = false;
+                for (let j = projectiles.length - 1; j >= 0; j--) {
+                    let p = projectiles[j];
+                    if (Math.hypot(pup.x - p.x, pup.y - p.y) < pup.size + p.size) {
+                       hitByPlayer = true;
+                       projectiles.splice(j, 1);
+                       break;
+                    }
+                }
+
+                if (hitByPlayer) {
+                    if (player.weaponLevel < player.maxWeaponLevel) {
+                        player.weaponLevel++;
+                        createExplosion(pup.x, pup.y, '#00ff00', 4);
+                        floatingTexts.push(new FloatingText(pup.x, pup.y, "UPGRADE UNLOCKED!", '#0f0', 30));
+                        screenShake = 15;
+                    } else {
+                        score += 5000;
+                        createExplosion(pup.x, pup.y, '#ffff00', 4);
+                        floatingTexts.push(new FloatingText(pup.x, pup.y, "+5000 POINTS", '#ff0', 30));
+                    }
+                    powerups.splice(i, 1);
+                    updateUI();
+                }
+            }
+
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let e = enemies[i];
+                e.update();
+                
+                if (e.x < -200) {
+                    enemies.splice(i, 1);
+                    continue;
+                }
+
+                for (let j = projectiles.length - 1; j >= 0; j--) {
+                    let p = projectiles[j];
+                    const dx = e.x - p.x;
+                    const dy = e.y - p.y;
+                    const dist = Math.hypot(dx, dy);
+                    
+                    let hit = dist < (Math.max(e.width, e.height)/2 + p.size);
+                    if (e.type === 4) { 
+                        hit = Math.abs(dx) < e.width/2 + p.size && Math.abs(dy) < e.height/2 + p.size;
+                    }
+
+                    if (hit) {
+                        e.hp -= p.damage;
+                        createExplosion(p.x, p.y, e.color, 0.5);
+                        
+                        if (p.type === 'bomb') { 
+                            createExplosion(p.x, p.y, '#0ff', 4);
+                            screenShake = Math.max(screenShake, 5);
+                            for(let k = enemies.length-1; k>=0; k--) {
+                                let e2 = enemies[k];
+                                if(Math.hypot(e2.x - p.x, e2.y - p.y) < 250) { 
+                                    e2.hp -= p.damage * 0.8;
+                                }
+                            }
+                        }
+
+                        if (p.type !== 'laser' || Math.random() < 0.2) {
+                             projectiles.splice(j, 1); 
+                        }
+                    }
+                }
+
+                if (e.hp <= 0) {
+                    e.dead = true;
+                    createExplosion(e.x, e.y, e.color, e.type === 4 ? 12 : (e.type === 2 ? 4 : 2));
+                    if (e.type === 4) screenShake = 30; 
+                    
+                    score += e.type * 100;
+                    
+                    let dropChance = e.type === 4 ? 1.0 : (e.type === 2 ? 0.3 : 0.03);
+                    if (player.weaponLevel < 2) dropChance += 0.05;
+                    
+                    if (Math.random() < dropChance) {
+                        powerups.push(new Powerup(e.x, e.y));
+                    }
+                    
+                    enemies.splice(i, 1);
+                    updateUI();
+                }
+            }
+        }
+
+        function draw() {
+            ctx.save();
+            
+            if (screenShake > 0) {
+                ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+            }
+
+            ctx.fillStyle = 'rgba(5, 5, 20, 0.4)';
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = '#fff';
+            for(let s of stars) {
+                ctx.globalAlpha = Math.random() < 0.1 ? 0 : 0.8; 
+                ctx.fillRect(s.x, s.y, s.s * (player.weaponLevel > 0 && keys.Space ? 5 : 1), s.s); 
+            }
+            ctx.globalAlpha = 1;
+
+            ctx.globalCompositeOperation = 'lighter';
+
+            for (let p of particles) p.draw(ctx);
+            for (let proj of projectiles) proj.draw(ctx);
+
+            ctx.globalCompositeOperation = 'source-over';
+
+            for (let pup of powerups) pup.draw(ctx);
+            for (let e of enemies) e.draw(ctx);
+
+            drawPlayer();
+
+            for (let ft of floatingTexts) ft.draw(ctx);
+            
+            ctx.restore();
+        }
+
+        function drawPlayer() {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#0f0';
+            ctx.fillStyle = '#0f0';
+            
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width/2 + 10, player.y); 
+            ctx.lineTo(player.x - player.width/2, player.y - player.height/2); 
+            ctx.lineTo(player.x - player.width/4, player.y - player.height/4); 
+            ctx.lineTo(player.x - player.width/4, player.y + player.height/4); 
+            ctx.lineTo(player.x - player.width/2, player.y + player.height/2); 
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#1a1';
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/2, player.y - player.height/2);
+            ctx.lineTo(player.x - player.width/2 - 10, player.y - player.height);
+            ctx.lineTo(player.x - player.width/4, player.y - player.height/4);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/2, player.y + player.height/2);
+            ctx.lineTo(player.x - player.width/2 - 10, player.y + player.height);
+            ctx.lineTo(player.x - player.width/4, player.y + player.height/4);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+
+            ctx.fillStyle = '#0ff';
+            ctx.globalCompositeOperation = 'lighter';
+            
+            let thrust = Math.random()*15 + 10 + (keys.Space ? 20 : 0);
+            
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/4, player.y - 10);
+            ctx.lineTo(player.x - player.width/4, player.y + 10);
+            ctx.lineTo(player.x - player.width/2 - thrust, player.y);
+            ctx.fill();
+            
+            ctx.fillStyle = '#ff0';
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/2 - 5, player.y - player.height/2 + 5);
+            ctx.lineTo(player.x - player.width/2 - 5, player.y - player.height/2 - 5);
+            ctx.lineTo(player.x - player.width/2 - 5 - thrust/2, player.y - player.height/2);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/2 - 5, player.y + player.height/2 + 5);
+            ctx.lineTo(player.x - player.width/2 - 5, player.y + player.height/2 - 5);
+            ctx.lineTo(player.x - player.width/2 - 5 - thrust/2, player.y + player.height/2);
+            ctx.fill();
+
+            ctx.globalCompositeOperation = 'source-over';
+            
+            if (player.weaponLevel >= 4) {
+                ctx.strokeStyle = `hsla(${frameCount * 5 % 360}, 100%, 50%, 0.5)`;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(player.x, player.y, player.height, 0, Math.PI*2); 
+                ctx.stroke();
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        spawnWave();
+        updateUI();
+        gameLoop();
+    </script>
+</body>
+</html>
