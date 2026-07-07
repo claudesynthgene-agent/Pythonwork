@@ -18,7 +18,7 @@ This is a Windows 11 workstation serving as the program management and content m
 - **Web/HTML**: flask, jinja2, beautifulsoup4, requests, httpx
 - **Documents**: python-docx, openpyxl, python-pptx, Pillow
 - **Data science**: pandas, numpy, matplotlib, seaborn, scikit-learn, jupyter
-- **LLM providers**: anthropic, openai (OpenRouter-compatible), google-generativeai, litellm
+- **LLM providers**: anthropic, openai (OpenRouter-compatible), google-genai, litellm
 - **Utilities**: pydantic, python-dotenv, rich, aiohttp
 
 ## Conventions
